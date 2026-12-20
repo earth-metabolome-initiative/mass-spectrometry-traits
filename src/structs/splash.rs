@@ -99,25 +99,6 @@ impl SplashSpectrumType {
     }
 }
 
-/// Converts values into a raw peak accepted by SPLASH generation.
-trait IntoSplashPeak {
-    fn into_splash_peak(self) -> (f64, f64);
-}
-
-impl<P: SpectrumFloat> IntoSplashPeak for (P, P) {
-    #[inline]
-    fn into_splash_peak(self) -> (f64, f64) {
-        (self.0.to_f64(), self.1.to_f64())
-    }
-}
-
-impl<P: SpectrumFloat> IntoSplashPeak for &(P, P) {
-    #[inline]
-    fn into_splash_peak(self) -> (f64, f64) {
-        (self.0.to_f64(), self.1.to_f64())
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 struct SplashPeak {
     /// Raw m/z value, kept unrounded until the exact hash block is encoded.
@@ -168,21 +149,49 @@ pub trait SpectrumSplash: Spectrum {
 
 impl<S: Spectrum + ?Sized> SpectrumSplash for S {}
 
-fn splash_from_peaks<I>(peaks: I) -> Result<String, SplashError>
+/// Returns the default mass-spectrum SPLASH code of raw `(m/z, intensity)`
+/// peaks in any order.
+///
+/// Duplicate m/z values and zero intensities, which
+/// [`GenericSpectrum`](super::GenericSpectrum) rejects, are hashed as given.
+///
+/// # Errors
+///
+/// Returns [`SplashError`] when the peak list is empty, all intensities are
+/// zero, or any peak value is invalid for SPLASH.
+///
+/// # Example
+///
+/// ```
+/// use mass_spectrometry::prelude::*;
+///
+/// assert_eq!(
+///     splash_from_peaks([(200.0, 0.0), (100.0, 3.0), (100.0, 2.0)]).unwrap(),
+///     "splash10-0udi-0900000000-7c9f2d72889062905ecb"
+/// );
+/// ```
+pub fn splash_from_peaks<P, I>(peaks: I) -> Result<String, SplashError>
 where
-    I: IntoIterator,
-    I::Item: IntoSplashPeak,
+    P: SpectrumFloat,
+    I: IntoIterator<Item = (P, P)>,
 {
     splash_from_peaks_with_type(peaks, SplashSpectrumType::MassSpectrum)
 }
 
-fn splash_from_peaks_with_type<I>(
+/// Returns the SPLASH code of raw `(m/z, intensity)` peaks in any order, with
+/// the requested spectrum type encoded in the first block.
+///
+/// # Errors
+///
+/// Returns [`SplashError`] when the peak list is empty, all intensities are
+/// zero, or any peak value is invalid for SPLASH.
+pub fn splash_from_peaks_with_type<P, I>(
     peaks: I,
     spectrum_type: SplashSpectrumType,
 ) -> Result<String, SplashError>
 where
-    I: IntoIterator,
-    I::Item: IntoSplashPeak,
+    P: SpectrumFloat,
+    I: IntoIterator<Item = (P, P)>,
 {
     let peaks = normalize_peaks(peaks)?;
     let prefilter = prefilter_block(&peaks)?;
@@ -211,16 +220,16 @@ where
 /// Duplicate m/z values and zero-intensity peaks are deliberately preserved;
 /// they are part of the SPLASH input model even though `GenericSpectrum` is
 /// stricter.
-fn normalize_peaks<I>(peaks: I) -> Result<Vec<SplashPeak>, SplashError>
+fn normalize_peaks<P, I>(peaks: I) -> Result<Vec<SplashPeak>, SplashError>
 where
-    I: IntoIterator,
-    I::Item: IntoSplashPeak,
+    P: SpectrumFloat,
+    I: IntoIterator<Item = (P, P)>,
 {
     let mut normalized = Vec::new();
     let mut max_intensity = 0.0_f64;
 
-    for peak in peaks {
-        let (mz, intensity) = peak.into_splash_peak();
+    for (mz, intensity) in peaks {
+        let (mz, intensity) = (mz.to_f64(), intensity.to_f64());
         if !mz.is_finite() {
             return Err(SplashError::NonFiniteMz);
         }
